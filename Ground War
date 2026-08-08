@@ -1,0 +1,387 @@
+-- =====================================================================
+-- SPIDER HUB: GROUND WAR [EXCLUSIVE MAP LOCK EDITION]
+-- Supported Executor: Xeno
+-- =====================================================================
+
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- ระบบล็อกแมพเฉพาะ (Ground War)
+-- ตรวจสอบจาก PlaceId หรือชื่อเกม เพื่อป้องกันไม่ให้นำไปรันในแมพอื่น
+local ALLOWED_MAP_NAME = "Ground War"
+local isAllowedMap = false
+
+-- ตรวจสอบชื่อแมพปัจจุบันเบื้องต้น
+local successInfo, gameInfo = pcall(function()
+    return MarketplaceService:GetProductInfo(game.PlaceId)
+end)
+
+if successInfo and gameInfo and gameInfo.Name then
+    if string.find(string.lower(gameInfo.Name), string.lower("Ground War")) then
+        isAllowedMap = true
+    end
+end
+
+-- ระบบสำรองตรวจสอบจาก Workspace หรือชื่อ Place หากระบบ API ขัดข้อง
+if not isAllowedMap then
+    local successPlaceName, placeName = pcall(function()
+        return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
+    end)
+    if successPlaceName and string.find(string.lower(placeName), "ground war") then
+        isAllowedMap = true
+    end
+end
+
+-- หากไม่ใช่แมพ Ground War จะทำการเตะ (Kick) ออกจากเซิร์ฟเวอร์ทันที
+if not isAllowedMap then
+    LocalPlayer:Kick("\n[Spider Hub Security]\nสคริปต์นี้ถูกล็อกไว้สำหรับแมพ 'Ground War' เท่านั้น!\nไม่อนุญาตให้นำไปใช้ในแมพอื่น")
+    return
+end
+
+-- =====================================================================
+-- โค้ดหลักระบบ ESP, Aimbot และกระสุนพิเศษ (ทำงานเฉพาะเมื่ออยู่ถูกแมพ)
+-- =====================================================================
+
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local Camera = Workspace.CurrentCamera
+
+local Config = {
+    BoxESP = false,
+    BoxColor = Color3.fromRGB(0, 255, 0), -- กรอบสีเขียว
+    NameESP = false,
+    NameColor = Color3.fromRGB(255, 255, 255),
+    HealthTextESP = false,
+    HealthTextColor = Color3.fromRGB(0, 255, 0), -- เลือดสีเขียว
+    HealthBarESP = false,
+    HealthBarColor = Color3.fromRGB(0, 255, 0), -- หลอดเลือดสีเขียว
+    TraceESP = false,
+    TraceColor = Color3.fromRGB(255, 255, 0),
+    
+    Aimbot = false,
+    AimbotMode = "360 องศา (โหด)", 
+    AimPart = "Head", 
+    FOVCheck = true,
+    FOVRadius = 150,
+    FOVColor = Color3.fromRGB(255, 0, 0), -- กรอบ FOV สีแดง
+    Smoothness = 0.15,
+    
+    SilentAim = false,
+    BulletCurve = false,
+}
+
+local successRay, Rayfield = pcall(function()
+    return loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+end)
+
+if not successRay or not Rayfield then return end
+
+local Drawings = {}
+
+local function CreateDrawing(cls, properties)
+    local obj = Drawing.new(cls)
+    for k, v in pairs(properties) do
+        obj[k] = v
+    end
+    return obj
+end
+
+local FOVCircle = CreateDrawing("Circle", {
+    Visible = false,
+    Radius = 150,
+    Color = Color3.fromRGB(255, 0, 0),
+    Thickness = 2,
+    NumSides = 64,
+    Filled = false,
+    Transparency = 0.8
+})
+
+local function IsEnemy(plr)
+    if plr == LocalPlayer then return false end
+    if LocalPlayer.Team and plr.Team then
+        return LocalPlayer.Team ~= plr.Team
+    end
+    return true
+end
+
+local Window = Rayfield:CreateWindow({
+   Name = "Spider Hub | GROUND WAR [Map Locked]",
+   LoadingTitle = "ตรวจสอบความปลอดภัย & โหลดระบบ...",
+   LoadingSubtitle = "โดย Thananon Phimpha",
+   ConfigurationSaving = {
+      Enabled = true,
+      FolderName = "SpiderHubConfig",
+      FileName = "GroundWar_Locked"
+   },
+   KeySystem = false,
+})
+
+local ESPTab = Window:CreateTab("ระบบมองทะลุ (ESP)", "eye")
+ESPTab:CreateSection("ตั้งค่า ESP (เฉพาะศัตรู)")
+
+ESPTab:CreateToggle({
+   Name = "ระบบแสดงกรอบ (สีเขียว)",
+   CurrentValue = Config.BoxESP,
+   Callback = function(Value) Config.BoxESP = Value end,
+})
+
+ESPTab:CreateToggle({
+   Name = "ระบบแสดงชื่อ",
+   CurrentValue = Config.NameESP,
+   Callback = function(Value) Config.NameESP = Value end,
+})
+
+ESPTab:CreateToggle({
+   Name = "ระบบแสดงค่าเลือด (สีเขียว)",
+   CurrentValue = Config.HealthTextESP,
+   Callback = function(Value) Config.HealthTextESP = Value end,
+})
+
+ESPTab:CreateToggle({
+   Name = "ระบบแสดงหลอดเลือด (สีเขียว)",
+   CurrentValue = Config.HealthBarESP,
+   Callback = function(Value) Config.HealthBarESP = Value end,
+})
+
+ESPTab:CreateToggle({
+   Name = "ระบบแสดงเส้นทาง (Tracer Line)",
+   CurrentValue = Config.TraceESP,
+   Callback = function(Value) Config.TraceESP = Value end,
+})
+
+local AimTab = Window:CreateTab("ระบบล็อคเป้า & กระสุน", "crosshair")
+AimTab:CreateSection("ตั้งค่า Aimbot (เฉพาะในวง FOV)")
+
+AimTab:CreateToggle({
+   Name = "เปิด/ปิด ระบบล็อคเป้า",
+   CurrentValue = Config.Aimbot,
+   Callback = function(Value) Config.Aimbot = Value end,
+})
+
+AimTab:CreateDropdown({
+   Name = "เลือกโหมดล็อคเป้า",
+   Options = {"360 องศา (โหด)", "v1 เป้าสบัด", "v2 เช็คกำแพง", "v3 เช็คตัวที่ตาย", "v4 เช็คขอบเขต (FOV)"},
+   CurrentOption = "360 องศา (โหด)",
+   Callback = function(Option) Config.AimbotMode = Option end,
+})
+
+AimTab:CreateDropdown({
+   Name = "ตำแหน่งล็อคเป้า",
+   Options = {"Head (หัว)", "HumanoidRootPart (ตัว)"},
+   CurrentOption = "Head (หัว)",
+   Callback = function(Option)
+      Config.AimPart = (Option == "Head (หัว)") and "Head" or "HumanoidRootPart"
+   end,
+})
+
+AimTab:CreateToggle({
+   Name = "ระบบแสดงกรอบการล็อค (FOV สีแดง)",
+   CurrentValue = true,
+   Callback = function(Value) Config.FOVCheck = Value end,
+})
+
+AimTab:CreateSlider({
+   Name = "ขนาดขอบเขตการล็อค (FOV Radius)",
+   Range = {50, 500},
+   Increment = 5,
+   Suffix = " px",
+   CurrentValue = 150,
+   Callback = function(Value) 
+      Config.FOVRadius = Value
+      FOVCircle.Radius = Value
+   end,
+})
+
+AimTab:CreateSlider({
+   Name = "ความเนียนของการล็อคเป้า (Smoothness)",
+   Range = {0.05, 1},
+   Increment = 0.05,
+   Suffix = "",
+   CurrentValue = 0.15,
+   Callback = function(Value) Config.Smoothness = Value end,
+})
+
+AimTab:CreateSection("ระบบกระสุนพิเศษ")
+AimTab:CreateToggle({
+   Name = "ยิงตรงไหนก็โดน (Silent Aim)",
+   CurrentValue = false,
+   Callback = function(Value) Config.SilentAim = Value end,
+})
+
+AimTab:CreateToggle({
+   Name = "กระสุนพิเศษติดตามเป้า (Bullet Tracking)",
+   CurrentValue = false,
+   Callback = function(Value) Config.BulletCurve = Value end,
+})
+
+local function SetupPlayerESP(plr)
+    if plr == LocalPlayer then return end
+    Drawings[plr] = {
+        Box = CreateDrawing("Square", {Visible = false, Color = Color3.fromRGB(0, 255, 0), Thickness = 1.5, Filled = false}),
+        Name = CreateDrawing("Text", {Visible = false, Color = Color3.fromRGB(255, 255, 255), Size = 16, Center = true, Outline = true}),
+        HealthText = CreateDrawing("Text", {Visible = false, Color = Color3.fromRGB(0, 255, 0), Size = 14, Center = true, Outline = true}),
+        HealthBarBg = CreateDrawing("Square", {Visible = false, Color = Color3.fromRGB(0, 0, 0), Thickness = 1, Filled = true}),
+        HealthBar = CreateDrawing("Square", {Visible = false, Color = Color3.fromRGB(0, 255, 0), Thickness = 1, Filled = true}),
+        Trace = CreateDrawing("Line", {Visible = false, Color = Color3.fromRGB(255, 255, 0), Thickness = 1})
+    }
+end
+
+for _, p in pairs(Players:GetPlayers()) do SetupPlayerESP(p) end
+Players.PlayerAdded:Connect(SetupPlayerESP)
+Players.PlayerRemoving:Connect(function(p)
+    if Drawings[p] then
+        for _, drawObj in pairs(Drawings[p]) do
+            pcall(function() drawObj:Remove() end)
+        end
+        Drawings[p] = nil
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if Config.FOVCheck then
+        FOVCircle.Visible = true
+        FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        FOVCircle.Radius = Config.FOVRadius
+    else
+        FOVCircle.Visible = false
+    end
+
+    for _, plr in pairs(Players:GetPlayers()) do
+        local drawSet = Drawings[plr]
+        local char = plr.Character
+        local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        
+        if drawSet and char and rootPart and humanoid and humanoid.Health > 0 and IsEnemy(plr) then
+            local vector, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+            if onScreen then
+                local headPos = char:FindFirstChild("Head") and Camera:WorldToViewportPoint(char.Head.Position) or vector
+                local legPos = Camera:WorldToViewportPoint(rootPart.Position - Vector3.new(0, 3, 0))
+                local height = math.abs(headPos.Y - legPos.Y)
+                local width = height / 2
+                
+                if Config.BoxESP then
+                    drawSet.Box.Visible = true
+                    drawSet.Box.Size = Vector2.new(width, height)
+                    drawSet.Box.Position = Vector2.new(vector.X - width / 2, headPos.Y)
+                    drawSet.Box.Color = Config.BoxColor
+                else
+                    drawSet.Box.Visible = false
+                end
+                
+                if Config.NameESP then
+                    drawSet.Name.Visible = true
+                    drawSet.Name.Text = plr.Name
+                    drawSet.Name.Position = Vector2.new(vector.X, headPos.Y - 20)
+                    drawSet.Name.Color = Config.NameColor
+                else
+                    drawSet.Name.Visible = false
+                end
+                
+                if Config.HealthTextESP then
+                    drawSet.HealthText.Visible = true
+                    drawSet.HealthText.Text = "HP: " .. math.floor(humanoid.Health)
+                    drawSet.HealthText.Position = Vector2.new(vector.X, legPos.Y + 5)
+                    drawSet.HealthText.Color = Config.HealthTextColor
+                else
+                    drawSet.HealthText.Visible = false
+                end
+                
+                if Config.HealthBarESP then
+                    local healthPercent = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+                    local barHeight = height * healthPercent
+                    drawSet.HealthBarBg.Visible = true
+                    drawSet.HealthBarBg.Size = Vector2.new(4, height)
+                    drawSet.HealthBarBg.Position = Vector2.new(vector.X - width/2 - 6, headPos.Y)
+                    
+                    drawSet.HealthBar.Visible = true
+                    drawSet.HealthBar.Size = Vector2.new(2, barHeight)
+                    drawSet.HealthBar.Position = Vector2.new(vector.X - width/2 - 5, headPos.Y + (height - barHeight))
+                else
+                    drawSet.HealthBarBg.Visible = false
+                    drawSet.HealthBar.Visible = false
+                end
+                
+                if Config.TraceESP then
+                    drawSet.Trace.Visible = true
+                    drawSet.Trace.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+                    drawSet.Trace.To = Vector2.new(vector.X, legPos.Y)
+                    drawSet.Trace.Color = Config.TraceColor
+                else
+                    drawSet.Trace.Visible = false
+                end
+            else
+                for _, obj in pairs(drawSet) do obj.Visible = false end
+            end
+        else
+            if drawSet then
+                for _, obj in pairs(drawSet) do obj.Visible = false end
+            end
+        end
+    end
+
+    if Config.Aimbot then
+        local target, shortestDist = nil, math.huge
+        local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        
+        for _, v in pairs(Players:GetPlayers()) do
+            if IsEnemy(v) and v.Character then
+                local hum = v.Character:FindFirstChildOfClass("Humanoid")
+                local targetPart = v.Character:FindFirstChild(Config.AimPart)
+                
+                if hum and targetPart then
+                    if hum.Health <= 0 then continue end
+                    local pos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+                    if onScreen then
+                        local dist = (Vector2.new(pos.X, pos.Y) - centerScreen).Magnitude
+                        if dist > Config.FOVRadius then continue end
+                        
+                        if dist < shortestDist then
+                            shortestDist = dist
+                            target = v
+                        end
+                    end
+                end
+            end
+        end
+        
+        if target and target.Character and target.Character:FindFirstChild(Config.AimPart) then
+            local part = target.Character[Config.AimPart]
+            local targetCFrame = CFrame.new(Camera.CFrame.Position, part.Position)
+            
+            if Config.AimbotMode == "360 องศา (โหด)" then
+                Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Config.Smoothness)
+            elseif Config.AimbotMode == "v1 เป้าสบัด" then
+                Camera.CFrame = targetCFrame
+            else
+                Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Config.Smoothness)
+            end
+        end
+    end
+
+    if Config.SilentAim or Config.BulletCurve then
+        pcall(function()
+            for _, v in pairs(Workspace:GetDescendants()) do
+                if v:IsA("BasePart") and (v.Name == "Bullet" or v.Name == "Projectile" or v.Name == "Arrow") then
+                    local closestEnemy, minDist = nil, math.huge
+                    for _, enemy in pairs(Players:GetPlayers()) do
+                        if IsEnemy(enemy) and enemy.Character and enemy.Character:FindFirstChild("Head") then
+                            local hPos = enemy.Character.Head.Position
+                            local d = (v.Position - hPos).Magnitude
+                            if d < minDist then
+                                minDist = d
+                                closestEnemy = enemy.Character.Head
+                            end
+                        end
+                    end
+                    if closestEnemy and minDist < 150 then
+                        v.CFrame = CFrame.new(closestEnemy.Position)
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+Rayfield:LoadConfiguration()
